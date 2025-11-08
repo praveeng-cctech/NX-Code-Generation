@@ -1,0 +1,34 @@
+# NX Design Validation Rules - Sample
+
+# This file contains example validation rules in natural language.
+# These rules will be used to generate C# NX Open validation code.
+
+# Geometry Rules
+All holes must have a minimum diameter of 5mm
+All edges must have a fillet radius of at least 2mm
+The maximum part dimension must not exceed 500mm in any direction
+
+# Material Rules
+All parts must have a material assigned
+Material density must be specified and greater than 0
+
+# Feature Rules
+All features must have unique names
+Feature suppression is not allowed in the final design
+All sketch-based features must be fully constrained
+
+# Dimension Rules
+Wall thickness must be at least 3mm for all solid bodies
+Distance between parallel holes must be at least 10mm
+
+# Naming Convention Rules
+All features should follow the naming pattern: [Type]_[Number] (e.g., EXTRUDE_001)
+Part file name must not contain special characters except underscore
+
+# Assembly Rules (if applicable)
+All components in the assembly must have proper constraints
+No over-constrained components are allowed
+
+# Documentation Rules
+All parts must have a description attribute populated
+Revision number must be specified in part properties
