@@ -9,16 +9,27 @@ import requests
 @tool
 def search_nx_docs(query: str) -> str:
     """
-    Search NX Open API documentation for relevant classes, methods, and examples using Perplexity AI.
-
+    Search NX Open API documentation using Perplexity AI.
+    
+    Optimized for property access and parameter retrieval patterns.
+    Use this when you need to find how to:
+    - Read/access properties from existing features
+    - Retrieve parameters or attributes
+    - Inspect feature data
+    
     Args:
         query: What to search for in NX Open documentation
+               (e.g., "how to get bend radius property", "access bend parameters")
 
     Returns:
-        Relevant NX Open API information from live documentation
+        Relevant NX Open API information focused on property access patterns
     """
     # Log tool invocation
     print(f"[TOOL] search_nx_docs called with query: '{query}'")
+    
+    # Enhance query for property access patterns
+    enhanced_query = _enhance_query_for_property_access(query)
+    print(f"[TOOL] Enhanced query: '{enhanced_query}'")
     
     # Check for Perplexity API key
     perplexity_api_key = os.getenv("PERPLEXITY_API_KEY")
@@ -29,7 +40,7 @@ def search_nx_docs(query: str) -> str:
     
     try:
         # Use Perplexity API for real-time search
-        result = _search_with_perplexity(query, perplexity_api_key)
+        result = _search_with_perplexity(enhanced_query, perplexity_api_key)
         print(f"[TOOL] Perplexity search successful (result length: {len(result)} chars)")
         return result
     except Exception as e:
@@ -38,18 +49,20 @@ def search_nx_docs(query: str) -> str:
 
 
 def _search_with_perplexity(query: str, api_key: str) -> str:
-    """Search using Perplexity API."""
+    """Search using Perplexity API with enhanced focus on property access."""
     
-    # Construct focused prompt for NX Open API
+    # Construct focused prompt for NX Open API property access
     search_prompt = f"""Search for Siemens NX Open API documentation about: {query}
+
+IMPORTANT: Focus on READING/ACCESSING properties from existing features, not creating new features.
 
 Please provide:
 1. The correct C# class and namespace to use
-2. Specific properties or methods to access the data
-3. A complete, working C# code example
+2. Specific PROPERTIES or GETTER methods to ACCESS the data (not creation methods)
+3. A complete, working C# code example showing how to READ/ACCESS properties
 4. Any important considerations or common mistakes
 
-Focus on official Siemens NX Open API documentation and working code examples."""
+Focus on official Siemens NX Open API documentation and working property access examples."""
 
     url = "https://api.perplexity.ai/chat/completions"
     
@@ -59,11 +72,26 @@ Focus on official Siemens NX Open API documentation and working code examples.""
     }
     
     payload = {
-        "model": "sonar",  # Online search model
+        "model": "sonar-pro",  # Use pro model for better results
         "messages": [
             {
                 "role": "system",
-                "content": "You are an expert in Siemens NX Open API. Provide accurate, working C# code examples with proper namespaces and API usage. Always include complete, compilable code snippets."
+                "content": """You are an expert in Siemens NX Open API with focus on PROPERTY ACCESS patterns.
+
+CRITICAL: Prioritize how to READ/ACCESS properties from existing features, NOT how to create features.
+
+When answering:
+1. Show property names, getters, and attribute access patterns FIRST
+2. Provide complete property access examples, not creation workflows
+3. For each property, explain how to READ it from an existing feature
+4. Use the official NX Open managed API
+
+Always provide:
+- Correct C# namespace and class
+- Property access code (getters, not setters)
+- Complete working examples for READING data
+- Important notes and best practices
+- Common pitfalls when accessing feature properties"""
             },
             {
                 "role": "user",
@@ -78,6 +106,15 @@ Focus on official Siemens NX Open API documentation and working code examples.""
     response.raise_for_status()
     
     result = response.json()
+    
+    # Print the full Perplexity API response
+    print("\n" + "="*80)
+    print("[PERPLEXITY API RESPONSE]")
+    print("="*80)
+    import json
+    print(json.dumps(result, indent=2))
+    print("="*80 + "\n")
+    
     content = result["choices"][0]["message"]["content"]
     
     # Add source attribution
@@ -88,6 +125,36 @@ Focus on official Siemens NX Open API documentation and working code examples.""
             content += f"{i}. {citation}\n"
     
     return content
+
+
+def _enhance_query_for_property_access(query: str) -> str:
+    """Enhance queries to focus on reading properties, not creating features."""
+    
+    # Keywords that indicate property access intent
+    property_keywords = [
+        "get", "retrieve", "access", "read", "property", 
+        "attribute", "parameter", "inspect", "extract", "obtain"
+    ]
+    
+    # Check if query already has property access intent
+    has_property_intent = any(kw in query.lower() for kw in property_keywords)
+    
+    if not has_property_intent:
+        # Add property access context based on query content
+        if "bend" in query.lower():
+            return (f"{query} - how to read properties and parameters from existing bend features, "
+                   f"including InnerRadius, Angle, material thickness, bend height. "
+                   f"Show both managed API and UF API approaches. "
+                   f"C# examples for property access, NOT feature creation.")
+        elif "feature" in query.lower() or "sheet" in query.lower():
+            return (f"{query} - how to access properties and attributes from existing features. "
+                   f"Show property getters and UF API methods. "
+                   f"C# examples for reading data, not creating.")
+        else:
+            return f"{query} - NX Open API property access and parameter retrieval. C# code examples."
+    
+    # Query already has good intent, add specificity
+    return f"{query} NX Open C# property access code examples"
 
 
 def _fallback_search(query: str) -> str:

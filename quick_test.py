@@ -50,7 +50,7 @@ async def main():
     print("="*70)
     print("\nThis will run the full agent system:")
     print("  Init → Planner → Programmer → Reviewer")
-    print("\nUsing test rule: 'All holes must have minimum diameter of 5mm'")
+    # print("\nUsing test rule: 'All holes must have minimum diameter of 5mm'")
     print("\nNote: This will make real OpenAI API calls and may take 1-2 minutes.")
 
     proceed = input("\nProceed? (y/n): ").strip().lower()
@@ -78,7 +78,7 @@ The surface length of the bend is equal to 2.5 times the material thickness plus
         "stage": "init",  # Start with init, not manager
         "programmer_revision_count": 0,
         "graph_ticks": 0,
-        "max_graph_ticks": 50,
+        "max_graph_ticks": 10
     }
 
     # Add breakpoint here if you want to debug

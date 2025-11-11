@@ -193,11 +193,22 @@ VALIDATION RULES:
 PLAN:
 {plan_text}
 
-{'Previous code: ' + generated_code.code[:200] + '...' if generated_code else ''}
+{f'''PREVIOUS CODE (improve/fix this):
+```csharp
+{generated_code.code}
+```
+''' if generated_code else ''}
 
 IMPORTANT: Write the complete C# NX Open validation code now in ```csharp blocks.
 Stop using tools and generate the code."""
     else:
+        # Build context from recent tool outputs
+        recent_tool_outputs = []
+        for msg in reversed(messages[-10:]):
+            if isinstance(msg, ToolMessage):
+                recent_tool_outputs.append(f"- {msg.name}: {msg.content[:200]}...")
+        tool_context = "\n".join(recent_tool_outputs[-3:]) if recent_tool_outputs else "No recent tool outputs"
+        
         prompt = f"""Continue working on the C# NX Open validation code.
 
 Iteration: {iteration}
@@ -206,11 +217,20 @@ Previous context: {context_summary}
 Current plan status:
 {plan_text}
 
-{'Current code class: ' + generated_code.class_name if generated_code else 'No code generated yet'}
+{f'''CURRENT CODE (needs improvement):
+```csharp
+{generated_code.code}
+```
+''' if generated_code else 'No code generated yet'}
 
-{'Validation errors need fixing: ' + str(state.get('validation_errors', [])) if state.get('validation_errors') else ''}
+{f'''VALIDATION ERRORS TO FIX:
+{chr(10).join("- " + str(err) for err in state.get('validation_errors', []))}
+''' if state.get('validation_errors') else ''}
 
-Generate the C# code or use tools to help you. Wrap code in ```csharp blocks."""
+RECENT TOOL OUTPUTS:
+{tool_context}
+
+TASK: Fix the issues and generate the improved C# code. Wrap code in ```csharp blocks."""
 
     messages.append(HumanMessage(content=prompt))
 
@@ -323,6 +343,20 @@ async def extract_code(state: ProgrammerGraphState, config: dict[str, Any] = Non
     except Exception:
         pass
 
+    # Save code version to file
+    try:
+        import os
+        job_id = state.get("job_id", "unknown")
+        output_dir = os.path.join("output", "code_versions", job_id)
+        os.makedirs(output_dir, exist_ok=True)
+        
+        version_file = os.path.join(output_dir, f"iteration_{iteration:02d}_{class_name}.cs")
+        with open(version_file, "w", encoding="utf-8") as f:
+            f.write(code)
+        print(f"[PROGRAMMER] Saved code version to {version_file}")
+    except Exception as e:
+        print(f"[PROGRAMMER] Failed to save code version: {e}")
+
     # Record in iteration history
     from packages.shared.src.types import IterationRecord
     iteration_history = state.get("iteration_history", [])
@@ -347,27 +381,29 @@ async def extract_code(state: ProgrammerGraphState, config: dict[str, Any] = Non
 
 
 async def check_iteration_limit(
-    state: ProgrammerGraphState, config: dict[str, Any]
-) -> dict[str, Any]:
-    """Check if maximum iterations reached."""
-    iteration = state.get("iteration", 0)
-    max_iterations = state.get("max_iterations", 5)
+    state: ProgrammerGraphState, config: dict[str, Any] = None
+    ) -> dict[str, Any]:
+        """Check if maximum iterations reached."""
+        if config is None:
+            config = {}
+        iteration = state.get("iteration", 0)
+        max_iterations = state.get("max_iterations", 5)
 
-    if iteration >= max_iterations:
-        return {
-            "error": f"Maximum iterations ({max_iterations}) reached",
-            "messages": [
-                AIMessage(
-                    content=f"Reached maximum iterations ({max_iterations}), proceeding with current code"
-                )
-            ],
-        }
+        if iteration >= max_iterations:
+            return {
+                "error": f"Maximum iterations ({max_iterations}) reached",
+                "messages": [
+                    AIMessage(
+                        content=f"Reached maximum iterations ({max_iterations}), proceeding with current code"
+                    )
+                ],
+            }
 
-    # If we haven't hit the limit, increment the iteration counter so
-    # repeated generate->extract->check cycles make forward progress.
-    # Without this, the graph can loop indefinitely because iteration
-    # never changes when no tools are invoked.
-    return {"iteration": iteration + 1}
+        # If we haven't hit the limit, increment the iteration counter so
+        # repeated generate->extract->check cycles make forward progress.
+        # Without this, the graph can loop indefinitely because iteration
+        # never changes when no tools are invoked.
+        return {"iteration": iteration + 1}
 
 
 async def handle_tool_response(
@@ -459,3 +495,14 @@ async def handle_tool_response(
     updates["iteration"] = iteration + 1
 
     return updates
+
+
+async def request_help_interrupt(state: ProgrammerGraphState, config: Any = None) -> dict[str, Any]:
+    """Interrupt workflow and request human help."""
+    iteration = state.get("iteration", 0)
+    return {
+        "error": "Agent requested human help.",
+        "messages": [
+            AIMessage(content=f"🛑 Agent interrupted at iteration {iteration}. Human help requested.")
+        ],
+    }
