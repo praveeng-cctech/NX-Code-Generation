@@ -16,7 +16,7 @@ def route_after_review(state: ReviewerGraphState) -> Literal["prepare_revision_r
     """
     needs_revision = state.get("needs_revision", False)
     review_count = state.get("review_count", 0)
-    max_reviews = 3  # Limit review iterations
+    max_reviews = 5  # Limit review iterations
 
     # If approved or too many reviews, finalize
     if not needs_revision or review_count >= max_reviews:

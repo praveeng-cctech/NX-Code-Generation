@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ln:*)",
+      "Bash(tree:*)",
+      "Bash(chmod:*)",
+      "Bash(timeout:*)",
+      "Bash(find:*)",
+      "Bash(source:*)",
+      "Bash(python test:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

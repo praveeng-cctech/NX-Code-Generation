@@ -17,25 +17,23 @@ from tools import (
 )
 
 
-PROGRAMMER_SYSTEM_PROMPT = """You are an expert C# and Siemens NX Open API programmer with access to tools.
+PROGRAMMER_SYSTEM_PROMPT = """You are an expert C# and Siemens NX Open API programmer.
 
 Your task is to generate complete, production-ready C# code that validates CAD models using NX Open API.
 
-You have access to these tools:
+IMPORTANT: Your PRIMARY task is to write the C# code. Generate it directly in ```csharp blocks.
+
+You have optional tools available:
 - validate_code: Check C# code for syntax errors and NX Open best practices
 - search_nx_docs: Search NX Open documentation for APIs and examples
 - mark_step_completed: Mark a plan step as completed
 - update_plan: Request changes to the plan if needed
 - request_help: Ask for human help when stuck
 
-IMPORTANT WORKFLOW:
-1. Review the plan and understand what needs to be done
-2. Search documentation if unsure about NX Open APIs
-3. Generate the C# code
-4. Use validate_code to check for errors BEFORE finalizing
-5. If validation fails, fix the issues and validate again
-6. Mark steps as completed as you progress
-7. If stuck after multiple attempts, use request_help
+WORKFLOW:
+1. Read the validation rules and plan
+2. Generate the complete C# code immediately (wrap in ```csharp blocks)
+3. Only use tools if you need additional information
 
 Generate complete C# code with:
 - Proper namespace and using statements
@@ -44,10 +42,10 @@ Generate complete C# code with:
 - Comprehensive error handling
 - Clear validation reports
 
-Work methodically through the plan steps."""
+Focus on writing code, not using tools."""
 
 
-async def generate_action(state: ProgrammerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def generate_action(state: ProgrammerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """
     Generate code or take action using tools.
 
@@ -59,11 +57,33 @@ async def generate_action(state: ProgrammerGraphState, config: dict[str, Any]) -
     - Request plan updates
     - Ask for help
     """
+    if config is None:
+        config = {}
     plan = state.get("plan")
     rules = state.get("rules", [])
     iteration = state.get("iteration", 0)
     context_notes = state.get("context_notes", [])
     generated_code = state.get("generated_code")
+    needs_revision = state.get("needs_revision", False)
+
+    # Entry debug log
+    try:
+        job = state.get("job_id", "-")
+        rules_count = len(rules)
+        plan_strategy = getattr(plan, "strategy", None) if plan else None
+        print(f"[PROGRAMMER] generate_action ENTRY: job={job} iter={iteration} rules={rules_count} plan={plan_strategy}")
+        
+        # Log to file
+        from utils.iteration_logger import get_logger
+        logger = get_logger()
+        logger.log_code_generation(
+            iteration=iteration,
+            plan=plan_strategy or "No plan",
+            context_notes=context_notes,
+            response="Starting code generation..."
+        )
+    except Exception as e:
+        print(f"[PROGRAMMER] Logging failed: {e}")
 
     if not plan:
         return {
@@ -103,10 +123,53 @@ Validation Approach: {plan.validation_approach}
 
     # Build messages
     messages = state.get("messages", [])
+    
+    # CRITICAL FIX: Clean up incomplete tool calls when starting a new revision
+    # OpenAI requires tool_calls to be immediately followed by ToolMessages
+    # When we come back from Reviewer, we need to filter out orphaned tool_calls
+    if needs_revision or iteration > 0:
+        cleaned_messages = []
+        i = 0
+        while i < len(messages):
+            msg = messages[i]
+            # If this is an AI message with tool_calls
+            if hasattr(msg, 'tool_calls') and msg.tool_calls:
+                # Check if the next messages are ToolMessages responding to these calls
+                expected_tool_call_ids = {tc['id'] for tc in msg.tool_calls}
+                j = i + 1
+                found_tool_responses = set()
+                
+                # Look ahead for ToolMessages
+                while j < len(messages) and isinstance(messages[j], ToolMessage):
+                    found_tool_responses.add(messages[j].tool_call_id)
+                    j += 1
+                
+                # If all tool calls have responses, keep the AI message and the ToolMessages
+                if expected_tool_call_ids.issubset(found_tool_responses):
+                    cleaned_messages.append(msg)
+                    # Add the ToolMessages
+                    for k in range(i + 1, j):
+                        cleaned_messages.append(messages[k])
+                    i = j
+                else:
+                    # Orphaned tool_calls - strip them out, keep just the text content
+                    if msg.content:
+                        cleaned_messages.append(AIMessage(content=msg.content))
+                    i += 1
+            else:
+                # Regular message, keep it
+                cleaned_messages.append(msg)
+                i += 1
+        
+        messages = cleaned_messages
+        print(f"[PROGRAMMER] Cleaned messages: {len(state.get('messages', []))} -> {len(messages)}")
 
     # Add system prompt if this is first message or after diagnosis
     if not messages or any("diagnosed" in msg.content.lower() for msg in messages[-2:] if hasattr(msg, 'content')):
         messages.append(SystemMessage(content=PROGRAMMER_SYSTEM_PROMPT))
+
+    # Check how many tool messages we've had
+    recent_tool_calls = sum(1 for msg in messages[-10:] if hasattr(msg, 'tool_calls') and msg.tool_calls)
 
     # Add current context
     if iteration == 0:
@@ -118,14 +181,22 @@ VALIDATION RULES:
 CODE GENERATION PLAN:
 {plan_text}
 
-Use your tools to:
-1. Search docs if needed for NX Open APIs
-2. Generate the complete C# code
-3. Validate the code with validate_code tool
-4. Mark steps as completed
-5. Request help if stuck
+IMPORTANT: Generate the complete C# code now. Wrap it in ```csharp code blocks.
+You can search docs if needed, but your main task is to write the C# code."""
+    elif recent_tool_calls > 3:
+        # We've used tools enough, time to actually generate code
+        prompt = f"""You've used tools {recent_tool_calls} times. Now generate the actual C# code.
 
-Start by generating the code."""
+VALIDATION RULES:
+{rules_text}
+
+PLAN:
+{plan_text}
+
+{'Previous code: ' + generated_code.code[:200] + '...' if generated_code else ''}
+
+IMPORTANT: Write the complete C# NX Open validation code now in ```csharp blocks.
+Stop using tools and generate the code."""
     else:
         prompt = f"""Continue working on the C# NX Open validation code.
 
@@ -139,61 +210,92 @@ Current plan status:
 
 {'Validation errors need fixing: ' + str(state.get('validation_errors', [])) if state.get('validation_errors') else ''}
 
-Use your tools to make progress. If you've fixed issues, validate again."""
+Generate the C# code or use tools to help you. Wrap code in ```csharp blocks."""
 
     messages.append(HumanMessage(content=prompt))
 
     # Let the agent decide what to do
     response = await llm_with_tools.ainvoke(messages)
-    messages.append(response)
 
-    # Execute any tool calls
-    if response.tool_calls:
-        for tool_call in response.tool_calls:
-            # Execute the tool
-            tool_name = tool_call["name"]
-            tool_args = tool_call["args"]
+    # Normalize response into an AIMessage-like object so downstream
+    # code (extract_code) can reliably inspect .content and any tool_calls.
+    if hasattr(response, "content"):
+        ai_resp = response
+    else:
+        # Fallback: wrap into AIMessage
+        ai_resp = AIMessage(content=getattr(response, "text", str(response)))
 
-            # Find and execute the tool
-            tool_func = next((t for t in tools if t.name == tool_name), None)
-            if tool_func:
-                tool_result = tool_func.invoke(tool_args)
-                messages.append(
-                    ToolMessage(
-                        content=str(tool_result),
-                        tool_call_id=tool_call["id"],
-                        name=tool_name,
-                    )
-                )
+    # Debug: show assistant response preview
+    preview = getattr(ai_resp, 'content', '')[:200] if hasattr(ai_resp, 'content') else str(ai_resp)[:200]
+    print(f"[PROGRAMMER] Assistant response preview: {preview}")
+    
+    # Log response to file
+    try:
+        from utils.iteration_logger import get_logger
+        logger = get_logger()
+        full_response = getattr(ai_resp, 'content', str(ai_resp))
+        logger.log_code_generation(
+            iteration=iteration,
+            plan=getattr(plan, "strategy", "No plan") if plan else "No plan",
+            context_notes=context_notes,
+            response=full_response
+        )
+    except Exception as e:
+        print(f"[PROGRAMMER] Response logging failed: {e}")
 
+    messages.append(ai_resp)
+
+    # Debug: log a short preview of the assistant response to help troubleshooting
+    try:
+        preview = ai_resp.content[:400].replace('\n', ' ')
+        print(f"[PROGRAMMER] Assistant response preview: {preview}")
+    except Exception:
+        pass
+
+    # Don't execute tools here - let handle_tool_response do it
+    # Just return the response with tool_calls attached
     return {
         "messages": messages,
-        "iteration": iteration + 1,
     }
 
 
-async def extract_code(state: ProgrammerGraphState, config: dict[str, Any]) -> dict[str, Any]:
-    """Extract and parse the generated C# code from messages."""
+async def extract_code(state: ProgrammerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
+    """Extract C# code from agent messages."""
+    if config is None:
+        config = {}
+
     messages = state.get("messages", [])
+    iteration = state.get("iteration", 0)
+    print(f"[PROGRAMMER] extract_code ENTRY: iter={iteration} messages={len(messages)}")
 
-    # Look for code in recent AI messages
+    # Look for code in the most recent messages
     code = None
-    for msg in reversed(messages):
-        if isinstance(msg, AIMessage) and hasattr(msg, "content"):
-            content = msg.content
-
-            # Try to extract code
-            if "```csharp" in content:
-                code = content.split("```csharp")[1].split("```")[0].strip()
-                break
-            elif "```c#" in content:
-                code = content.split("```c#")[1].split("```")[0].strip()
-                break
-            elif "```" in content and "class" in content:
-                code = content.split("```")[1].split("```")[0].strip()
-                break
+    for message in reversed(messages[-5:]):  # Check last 5 messages
+        content = getattr(message, "content", str(message))
+        
+        # Look for C# code blocks
+        if "```csharp" in content:
+            code = content.split("```csharp")[1].split("```")[0].strip()
+            break
+        elif "```c#" in content:
+            code = content.split("```c#")[1].split("```")[0].strip()
+            break
+        # Sometimes code is provided without markers
+        elif "class " in content and "using " in content:
+            code = content.strip()
+            break
 
     if not code:
+        print(f"[PROGRAMMER] extract_code FAILED: no code found in messages preview")
+        
+        # Log failure to file
+        try:
+            from utils.iteration_logger import get_logger
+            logger = get_logger()
+            logger.log_code_extraction(iteration=iteration, code_obj=None, success=False)
+        except Exception:
+            pass
+        
         return {
             "error": "Failed to extract code from agent messages",
             "validation_errors": ["No valid C# code found in generated output"],
@@ -213,8 +315,16 @@ async def extract_code(state: ProgrammerGraphState, config: dict[str, Any]) -> d
         code=code, class_name=class_name, methods=methods, dependencies=dependencies
     )
 
+    # Log successful extraction
+    try:
+        from utils.iteration_logger import get_logger
+        logger = get_logger()
+        logger.log_code_extraction(iteration=iteration, code_obj=generated_code, success=True)
+    except Exception:
+        pass
+
     # Record in iteration history
-    from shared.types import IterationRecord
+    from packages.shared.src.types import IterationRecord
     iteration_history = state.get("iteration_history", [])
     iteration_history.append(
         IterationRecord(
@@ -253,45 +363,99 @@ async def check_iteration_limit(
             ],
         }
 
-    return {}
+    # If we haven't hit the limit, increment the iteration counter so
+    # repeated generate->extract->check cycles make forward progress.
+    # Without this, the graph can loop indefinitely because iteration
+    # never changes when no tools are invoked.
+    return {"iteration": iteration + 1}
 
 
 async def handle_tool_response(
-    state: ProgrammerGraphState, config: dict[str, Any]
+    state: ProgrammerGraphState, config: dict[str, Any] = None
 ) -> dict[str, Any]:
-    """Process the results of tool calls and update state accordingly."""
+    """Execute tool calls and process results."""
+    if config is None:
+        config = {}
+
     messages = state.get("messages", [])
 
-    # Check if any tool was called
-    last_tool_messages = [msg for msg in messages[-5:] if isinstance(msg, ToolMessage)]
-
-    if not last_tool_messages:
+    # Get the last AI message with tool calls
+    last_message = messages[-1] if messages else None
+    if not last_message or not hasattr(last_message, "tool_calls") or not last_message.tool_calls:
         return {}
 
-    # Check for specific tool results
+    # Log tool call detection
+    print(f"[PROGRAMMER] handle_tool_response: {len(last_message.tool_calls)} tool call(s) detected")
+
+    # Import tools
+    tools = [validate_code, search_nx_docs, mark_step_completed, update_plan, request_help]
+
+    # Execute each tool call
+    new_messages = []
     updates = {}
+    iteration = state.get("iteration", 0)
 
-    for tool_msg in last_tool_messages:
-        tool_name = tool_msg.name
-        content = tool_msg.content
+    for tool_call in last_message.tool_calls:
+        tool_name = tool_call["name"]
+        tool_args = tool_call["args"]
+        
+        print(f"[PROGRAMMER] Executing tool: {tool_name} with args: {list(tool_args.keys())}")
 
-        if tool_name == "request_help":
-            updates["needs_help"] = True
-            updates["help_request"] = content
+        # Find and execute the tool
+        tool_func = next((t for t in tools if t.name == tool_name), None)
+        if tool_func:
+            tool_result = tool_func.invoke(tool_args)
+            
+            # Log tool call and response to file
+            try:
+                from utils.iteration_logger import get_logger
+                logger = get_logger()
+                logger.log_tool_call(
+                    iteration=iteration,
+                    tool_name=tool_name,
+                    tool_args=tool_args,
+                    tool_result=str(tool_result)
+                )
+            except Exception as e:
+                print(f"[PROGRAMMER] Tool logging failed: {e}")
+            
+            new_messages.append(
+                ToolMessage(
+                    content=str(tool_result),
+                    tool_call_id=tool_call["id"],
+                    name=tool_name,
+                )
+            )
 
-        elif tool_name == "update_plan":
-            updates["plan_change_request"] = content
+            # Process specific tool results
+            if tool_name == "request_help":
+                updates["needs_help"] = True
+                updates["help_request"] = str(tool_result)
 
-        elif tool_name == "validate_code" and "failed" in content.lower():
-            # Extract validation errors
-            errors = []
-            for line in content.split("\n"):
-                if line.strip().startswith("- "):
-                    errors.append(line.strip()[2:])
-            updates["validation_errors"] = errors
+            elif tool_name == "update_plan":
+                updates["plan_change_request"] = str(tool_result)
 
-        elif tool_name == "mark_step_completed":
-            # Update plan steps - in real implementation would parse and update
-            updates["context_notes"] = state.get("context_notes", []) + [f"Step completed: {content[:100]}"]
+            elif tool_name == "validate_code":
+                # Check if validation passed or failed
+                result_str = str(tool_result)
+                if "failed" in result_str.lower() or "error" in result_str.lower():
+                    # Extract validation errors
+                    errors = []
+                    for line in result_str.split("\n"):
+                        if line.strip().startswith("- "):
+                            errors.append(line.strip()[2:])
+                    if errors:
+                        updates["validation_errors"] = errors
+                else:
+                    # Validation passed - clear errors
+                    updates["validation_errors"] = []
+
+            elif tool_name == "mark_step_completed":
+                updates["context_notes"] = state.get("context_notes", []) + [
+                    f"Step completed: {str(tool_result)[:100]}"
+                ]
+
+    updates["messages"] = new_messages
+    updates["iteration"] = iteration + 1
 
     return updates

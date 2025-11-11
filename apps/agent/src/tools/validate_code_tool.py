@@ -18,6 +18,9 @@ def validate_code(code: str) -> str:
     Returns:
         str: Validation results with errors and warnings
     """
+    # Log tool invocation
+    print(f"[TOOL] validate_code called (code length: {len(code)} chars)")
+    
     is_valid, errors = validate_csharp_syntax(code)
     warnings = check_nx_open_best_practices(code)
 

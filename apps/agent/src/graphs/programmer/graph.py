@@ -70,7 +70,7 @@ def route_after_extract(state: ProgrammerGraphState) -> Literal["check_iteration
     return "check_iteration_limit"
 
 
-def route_after_iteration_check(state: ProgrammerGraphState) -> Literal["END", "generate_action"]:
+def route_after_iteration_check(state: ProgrammerGraphState) -> Literal["done", "generate_action"]:
     """
     Route after checking iteration limit.
 
@@ -83,17 +83,17 @@ def route_after_iteration_check(state: ProgrammerGraphState) -> Literal["END", "
 
     # If we've hit the limit, end
     if iteration >= max_iterations:
-        return END
+        return "done"
 
-    # If we have good code with no errors, end
+    # If we have good code with no errors, end (use 'done' sentinel to map to END)
     if state.get("generated_code") and not state.get("validation_errors") and not state.get("error"):
-        return END
+        return "done"
 
     # Otherwise continue
     return "generate_action"
 
 
-def route_after_diagnosis(state: ProgrammerGraphState) -> Literal["generate_action", "request_help_interrupt", "END"]:
+def route_after_diagnosis(state: ProgrammerGraphState) -> Literal["generate_action", "request_help_interrupt", "done"]:
     """
     Route after error diagnosis.
 
@@ -109,7 +109,7 @@ def route_after_diagnosis(state: ProgrammerGraphState) -> Literal["generate_acti
     if iteration >= max_iterations - 1:
         if state.get("needs_help"):
             return "request_help_interrupt"
-        return END
+        return "done"
 
     # Try again with the diagnosis
     return "generate_action"
@@ -177,7 +177,7 @@ workflow.add_conditional_edges(
     "check_iteration_limit",
     route_after_iteration_check,
     {
-        "END": END,
+        "done": END,
         "generate_action": "generate_action",  # Feedback loop!
     },
 )
@@ -188,7 +188,7 @@ workflow.add_conditional_edges(
     {
         "generate_action": "generate_action",  # Feedback loop!
         "request_help_interrupt": "request_help_interrupt",
-        "END": END,
+        "done": END,
     },
 )
 

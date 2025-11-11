@@ -25,4 +25,7 @@ def request_help(
     Returns:
         str: Acknowledgment (will trigger human interrupt mechanism)
     """
+    # Log tool invocation
+    print(f"[TOOL] request_help called - Reason: {reason[:50]}...")
+    
     return f"Help request submitted:\nReason: {reason}\nQuestion: {question}\n\nWaiting for human response..."

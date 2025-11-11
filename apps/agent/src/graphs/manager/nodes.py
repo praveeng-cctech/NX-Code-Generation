@@ -16,9 +16,12 @@ import re
 
 
 async def initialize_request(
-    state: ManagerGraphState, config: dict[str, Any]
+    state: ManagerGraphState, config: dict[str, Any] = None
 ) -> dict[str, Any]:
     """Initialize the code generation request."""
+    if config is None:
+        config = {}
+
     # Parse rules from text
     rules_text = state.get("rules_text", "")
 
@@ -54,8 +57,13 @@ async def initialize_request(
     }
 
 
-async def classify_request(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def classify_request(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Classify incoming request and set request type."""
+    if config is None:
+        config = {}
+    if config is None:
+        config = {}
+
     messages = state.get("messages", [])
     if not messages:
         return {"request_type": "generate_code"}
@@ -89,13 +97,13 @@ def route_next_action(state: ManagerGraphState) -> str:
     if request_type == "status":
         return "provide_status"
 
-    # Handle rule updates
+    # Handle rule updates - treat as error for now
     if request_type == "update_rules":
-        return "restart_workflow"
+        return "handle_error"
 
-    # Handle session resumption
+    # Handle session resumption - treat as error for now
     if request_type == "resume_session":
-        return "resume_session"
+        return "handle_error"
 
     # Main workflow routing for code generation
     if request_type == "generate_code":
@@ -118,9 +126,12 @@ def route_next_action(state: ManagerGraphState) -> str:
     return "handle_error"
 
 
-async def start_planner(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def start_planner(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Start planner session."""
+    if config is None:
+        config = {}
     planner_session = create_planner_session(state)
+    print(f"[MANAGER] start_planner: job={state.get('job_id')} session={planner_session.session_id}")
 
     # Simulate planner execution
     results = simulate_graph_execution(planner_session.session_id, "planner")
@@ -140,8 +151,10 @@ async def start_planner(state: ManagerGraphState, config: dict[str, Any]) -> dic
     }
 
 
-async def start_programmer(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def start_programmer(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Start programmer session with current plan."""
+    if config is None:
+        config = {}
     if not state.get("plan"):
         return {
             "error": "Cannot start programmer without plan",
@@ -149,6 +162,7 @@ async def start_programmer(state: ManagerGraphState, config: dict[str, Any]) -> 
         }
 
     programmer_session = create_programmer_session(state)
+    print(f"[MANAGER] start_programmer: job={state.get('job_id')} session={programmer_session.session_id} plan_present={bool(state.get('plan'))}")
 
     # Simulate programmer execution
     results = simulate_graph_execution(programmer_session.session_id, "programmer")
@@ -167,8 +181,10 @@ async def start_programmer(state: ManagerGraphState, config: dict[str, Any]) -> 
     }
 
 
-async def restart_programmer(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def restart_programmer(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Restart programmer with reviewer feedback."""
+    if config is None:
+        config = {}
     review_feedback = state.get("review_feedback")
     if not review_feedback:
         return {
@@ -191,6 +207,7 @@ async def restart_programmer(state: ManagerGraphState, config: dict[str, Any]) -
     # Update state with revision context
     revised_state = {**state, "context_notes": state.get("context_notes", []) + revision_notes}
     programmer_session = create_programmer_session(revised_state)
+    print(f"[MANAGER] restart_programmer: job={state.get('job_id')} session={programmer_session.session_id} issues={len(review_feedback.issues) if review_feedback else 0}")
 
     # Simulate programmer revision
     results = simulate_graph_execution(programmer_session.session_id, "programmer")
@@ -211,8 +228,10 @@ async def restart_programmer(state: ManagerGraphState, config: dict[str, Any]) -
     }
 
 
-async def start_reviewer(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def start_reviewer(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Start reviewer session with generated code."""
+    if config is None:
+        config = {}
     if not state.get("generated_code"):
         return {
             "error": "Cannot start reviewer without generated code",
@@ -220,6 +239,7 @@ async def start_reviewer(state: ManagerGraphState, config: dict[str, Any]) -> di
         }
 
     reviewer_session = create_reviewer_session(state)
+    print(f"[MANAGER] start_reviewer: job={state.get('job_id')} session={reviewer_session.session_id} code_present={bool(state.get('generated_code'))}")
 
     # Simulate reviewer execution
     results = simulate_graph_execution(reviewer_session.session_id, "reviewer")
@@ -243,8 +263,10 @@ async def start_reviewer(state: ManagerGraphState, config: dict[str, Any]) -> di
     }
 
 
-async def provide_status(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def provide_status(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Provide current workflow status."""
+    if config is None:
+        config = {}
     workflow_phase = state.get("workflow_phase", "unknown")
     job_id = state.get("job_id", "unknown")
 
@@ -277,14 +299,17 @@ async def provide_status(state: ManagerGraphState, config: dict[str, Any]) -> di
         status_parts.extend(["**Progress:**", *[f"- {item}" for item in progress_items]])
 
     status_message = "\n".join(status_parts)
+    print(f"[MANAGER] provide_status: job={job_id} phase={workflow_phase} summary={status_message[:120]}")
 
     return {
         "messages": [AIMessage(content=status_message)],
     }
 
 
-async def finalize_workflow(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def finalize_workflow(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Finalize the workflow and provide final results."""
+    if config is None:
+        config = {}
     generated_code = state.get("generated_code")
     review_feedback = state.get("review_feedback")
 
@@ -319,8 +344,10 @@ The code is ready for use in Siemens NX Open API validation workflows.
     }
 
 
-async def handle_help_request(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def handle_help_request(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Handle requests for help from agents."""
+    if config is None:
+        config = {}
     help_request = state.get("help_request", "Agent requested assistance")
 
     return {
@@ -330,8 +357,10 @@ async def handle_help_request(state: ManagerGraphState, config: dict[str, Any]) 
     }
 
 
-async def handle_error(state: ManagerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def handle_error(state: ManagerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Handle routing errors and unknown states."""
+    if config is None:
+        config = {}
     error_msg = state.get("error", "Unknown routing error occurred")
 
     return {

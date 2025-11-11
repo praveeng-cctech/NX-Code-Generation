@@ -32,8 +32,10 @@ Note: Each step should be a dictionary with a "description" field.
 """
 
 
-async def analyze_rules(state: PlannerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def analyze_rules(state: PlannerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Analyze validation rules and create a plan."""
+    if config is None:
+        config = {}
     rules = state.get("rules", [])
 
     if not rules:
@@ -106,8 +108,10 @@ Provide a comprehensive plan in JSON format."""
         }
 
 
-async def present_plan(state: PlannerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def present_plan(state: PlannerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Present the plan for review (would interrupt for user approval in full implementation)."""
+    if config is None:
+        config = {}
     plan = state.get("plan")
 
     if not plan:

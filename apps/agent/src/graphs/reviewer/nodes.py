@@ -28,8 +28,10 @@ Approve the code (approved: true) if there are no critical issues, even if there
 """
 
 
-async def review_code(state: ReviewerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def review_code(state: ReviewerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Review the generated C# code."""
+    if config is None:
+        config = {}
     generated_code = state.get("generated_code")
     rules = state.get("rules", [])
     review_count = state.get("review_count", 0)
@@ -99,6 +101,24 @@ Provide your review in JSON format."""
 {chr(10).join([f"- {suggestion}" for suggestion in review_feedback.suggestions]) if review_feedback.suggestions else "None"}
 """
 
+        # Debug logging
+        print(f"[REVIEWER] Review #{review_count + 1}: approved={review_feedback.approved} issues={len(review_feedback.issues)} suggestions={len(review_feedback.suggestions)}")
+        if review_feedback.issues:
+            print(f"[REVIEWER] Issues: {review_feedback.issues[:2]}")  # Show first 2 issues
+        
+        # Log to file
+        try:
+            from utils.iteration_logger import get_logger
+            logger = get_logger()
+            logger.log_review(
+                review_count=review_count + 1,
+                approved=review_feedback.approved,
+                issues=review_feedback.issues,
+                suggestions=review_feedback.suggestions
+            )
+        except Exception as e:
+            print(f"[REVIEWER] Logging failed: {e}")
+
         return {
             "review_feedback": review_feedback,
             "approved": review_feedback.approved,
@@ -123,8 +143,10 @@ Provide your review in JSON format."""
         }
 
 
-async def prepare_revision_request(state: ReviewerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def prepare_revision_request(state: ReviewerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Prepare feedback for the programmer to address."""
+    if config is None:
+        config = {}
     review_feedback = state.get("review_feedback")
     generated_code = state.get("generated_code")
 
@@ -156,8 +178,10 @@ async def prepare_revision_request(state: ReviewerGraphState, config: dict[str, 
     }
 
 
-async def finalize_code(state: ReviewerGraphState, config: dict[str, Any]) -> dict[str, Any]:
+async def finalize_code(state: ReviewerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
     """Finalize the reviewed code."""
+    if config is None:
+        config = {}
     approved = state.get("approved", False)
     generated_code = state.get("generated_code")
     review_count = state.get("review_count", 0)

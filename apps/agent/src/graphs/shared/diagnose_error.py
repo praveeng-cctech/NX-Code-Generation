@@ -25,7 +25,7 @@ Focus on:
 Be concise and actionable."""
 
 
-async def diagnose_error(state: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+async def diagnose_error(state: dict[str, Any], config: dict[str, Any] = None) -> dict[str, Any]:
     """
     Analyze an error and provide diagnosis with recovery steps.
 
@@ -36,6 +36,8 @@ async def diagnose_error(state: dict[str, Any], config: dict[str, Any]) -> dict[
     Returns:
         dict: Updated state with diagnosis and recovery plan
     """
+    if config is None:
+        config = {}
     error = state.get("error")
     validation_errors = state.get("validation_errors", [])
     generated_code = state.get("generated_code")
@@ -88,7 +90,7 @@ Provide:
 
     # Record this diagnosis
     iteration_history = state.get("iteration_history", [])
-    from shared.types import IterationRecord
+    from packages.shared.src.types import IterationRecord
 
     iteration_history.append(
         IterationRecord(
@@ -99,6 +101,8 @@ Provide:
         )
     )
 
+    # Increment iteration so diagnosis counts as progress and avoids
+    # re-entering the same error loop indefinitely.
     return {
         "error": None,  # Clear the error after diagnosis
         "validation_errors": [],  # Clear validation errors
@@ -106,4 +110,5 @@ Provide:
         + [f"Diagnosis (iteration {iteration}): {diagnosis}"],
         "iteration_history": iteration_history,
         "messages": [AIMessage(content=f"Error diagnosed:\n{diagnosis}")],
+        "iteration": iteration + 1,
     }

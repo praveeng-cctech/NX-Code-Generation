@@ -143,7 +143,7 @@ def simulate_graph_execution(session_id: str, graph_type: str) -> Dict[str, Any]
     # Simulate processing based on graph type
     if graph_type == "planner":
         # Simulate planner creating a plan
-        from shared.types import CodeGenerationPlan, PlanStep
+        from packages.shared.src.types import CodeGenerationPlan, PlanStep
 
         plan = CodeGenerationPlan(
             strategy="Implement NX Open API validation using feature iteration",
@@ -172,7 +172,7 @@ def simulate_graph_execution(session_id: str, graph_type: str) -> Dict[str, Any]
 
     elif graph_type == "programmer":
         # Simulate programmer generating code
-        from shared.types import GeneratedCode
+        from packages.shared.src.types import GeneratedCode
 
         code = '''using System;
 using NXOpen;
@@ -205,7 +205,7 @@ public class NXValidator
 
     elif graph_type == "reviewer":
         # Simulate reviewer reviewing code
-        from shared.types import ReviewFeedback
+        from packages.shared.src.types import ReviewFeedback
 
         review_feedback = ReviewFeedback(
             approved=True,
