@@ -241,10 +241,10 @@ Edit `langgraph.json` to configure:
 
 ## LLM Models
 
-By default, the tool uses GPT-4o via OpenAI API. You can modify the model in the graph nodes:
+By default, the tool uses gpt-5 via OpenAI API. You can modify the model in the graph nodes:
 
 ```python
-llm = ChatOpenAI(model="gpt-4o", temperature=0)
+llm = ChatOpenAI(model="gpt-5", temperature=0)
 ```
 
 To use different OpenAI models:

@@ -14,6 +14,9 @@ from ..planner.graph import graph as planner_graph
 from ..programmer.graph import graph as programmer_graph
 from ..reviewer.graph import graph as reviewer_graph
 
+# Import issue tracking utilities
+from utils.issue_tracker import IssueTracker, compare_issues_with_embeddings
+
 
 class SupervisorState(GraphState):
     """Extended state for supervisor coordination."""
@@ -38,6 +41,7 @@ class SupervisorState(GraphState):
     # Human-in-the-loop tracking
     previous_issues: Optional[list[str]]  # Track issues from previous review
     stuck_count: int  # How many times same issues appeared
+    issue_tracker: Optional[Any]  # IssueTracker instance for advanced stuck detection
 
 
 async def initialize_workflow(state: SupervisorState, config: dict[str, Any] = None) -> dict[str, Any]:
@@ -183,19 +187,90 @@ async def run_reviewer(state: SupervisorState, config: dict[str, Any] = None) ->
     current_issues = getattr(review_fb, 'issues', []) if review_fb else []
     print(f"[SUPERVISOR] run_reviewer -> keys={list(result.keys())} approved={approved} issues={issues_count} needs_revision={result.get('needs_revision')} ticks={graph_ticks}/{max_graph_ticks}")
 
-    # CRITICAL: Check if we're stuck with same issues
+    # CRITICAL: Enhanced stuck detection with multi-layered approach
     previous_issues = state.get("previous_issues", [])
     stuck_count = state.get("stuck_count", 0)
+    issue_tracker = state.get("issue_tracker")
 
-    # Compare current issues with previous issues
+    # Initialize issue tracker if not exists
+    if issue_tracker is None:
+        issue_tracker = IssueTracker()
+
+    # Track current issues in history
+    review_count = state.get("review_count", 0)
+    for issue in current_issues:
+        issue_tracker.add_issue(issue, review_count)
+
+    # Multi-layered similarity detection
     if current_issues and previous_issues:
-        # Check if issues are similar (simple string matching)
-        similar_issues = sum(1 for issue in current_issues if any(issue[:50] in prev[:50] or prev[:50] in issue[:50] for prev in previous_issues))
-        if similar_issues >= len(current_issues) * 0.5:  # 50% or more issues are similar
-            stuck_count += 1
-            print(f"[SUPERVISOR] STUCK DETECTION: {similar_issues}/{len(current_issues)} issues unchanged, stuck_count={stuck_count}")
+        # Method 1: Embedding-based semantic similarity (primary)
+        try:
+            embedding_similar_count, embedding_pairs = compare_issues_with_embeddings(
+                current_issues,
+                previous_issues,
+                similarity_threshold=0.85
+            )
+            embedding_ratio = embedding_similar_count / len(current_issues) if current_issues else 0
+
+            print(f"[SUPERVISOR] EMBEDDING SIMILARITY: {embedding_similar_count}/{len(current_issues)} issues similar (ratio={embedding_ratio:.2f})")
+            if embedding_pairs:
+                for curr, prev, score in embedding_pairs[:2]:  # Show first 2
+                    print(f"  - Match (score={score:.3f}):")
+                    print(f"    Current: {curr[:80]}...")
+                    print(f"    Previous: {prev[:80]}...")
+        except Exception as e:
+            print(f"[SUPERVISOR] Embedding similarity failed: {e}, falling back to fingerprint method")
+            embedding_similar_count = 0
+            embedding_ratio = 0
+
+        # Method 2: Fingerprint-based technical term matching (fallback/supplement)
+        fingerprint_result = issue_tracker.detect_recurring_pattern(
+            current_issues,
+            review_count,
+            similarity_threshold=0.6
+        )
+        fingerprint_ratio = fingerprint_result['recurring_ratio']
+
+        print(f"[SUPERVISOR] FINGERPRINT SIMILARITY: {fingerprint_result['recurring_count']}/{len(current_issues)} issues recurring (ratio={fingerprint_ratio:.2f})")
+        if fingerprint_result['similar_pairs']:
+            for curr, prev, score, prev_iter in fingerprint_result['similar_pairs'][:2]:
+                print(f"  - Match (score={score:.3f}, from iteration {prev_iter}):")
+                print(f"    Current: {curr[:80]}...")
+                print(f"    Previous: {prev[:80]}...")
+
+        # Method 3: Simple substring matching (legacy fallback)
+        substring_similar = sum(1 for issue in current_issues if any(issue[:50] in prev[:50] or prev[:50] in issue[:50] for prev in previous_issues))
+        substring_ratio = substring_similar / len(current_issues) if current_issues else 0
+
+        print(f"[SUPERVISOR] SUBSTRING SIMILARITY: {substring_similar}/{len(current_issues)} issues similar (ratio={substring_ratio:.2f})")
+
+        # Decision logic: Use best available method
+        # Priority: Embeddings > Fingerprint > Substring
+        if embedding_similar_count > 0:
+            similar_ratio = embedding_ratio
+            detection_method = "embeddings"
+        elif fingerprint_result['recurring_count'] > 0:
+            similar_ratio = fingerprint_ratio
+            detection_method = "fingerprint"
         else:
-            stuck_count = 0  # Reset if issues changed
+            similar_ratio = substring_ratio
+            detection_method = "substring"
+
+        # Enhanced threshold logic:
+        # - ≥60% similar → stuck++
+        # - 30-59% similar → keep stuck_count (partial progress, don't reset)
+        # - <30% similar → reset to 0 (significant progress)
+        if similar_ratio >= 0.6:
+            stuck_count += 1
+            print(f"[SUPERVISOR] STUCK DETECTION ({detection_method}): {similar_ratio:.1%} issues unchanged, stuck_count={stuck_count}")
+        elif similar_ratio >= 0.3:
+            # Keep current stuck_count (don't reward minor changes)
+            print(f"[SUPERVISOR] PARTIAL PROGRESS ({detection_method}): {similar_ratio:.1%} issues similar, stuck_count={stuck_count} (unchanged)")
+        else:
+            # Significant progress, reset
+            old_stuck_count = stuck_count
+            stuck_count = 0
+            print(f"[SUPERVISOR] GOOD PROGRESS ({detection_method}): {similar_ratio:.1%} similar, stuck_count reset ({old_stuck_count}→0)")
     else:
         stuck_count = 0
 
@@ -203,7 +278,18 @@ async def run_reviewer(state: SupervisorState, config: dict[str, Any] = None) ->
     if stuck_count >= 2 and result.get("needs_revision"):
         print(f"[SUPERVISOR] TRIGGERING HUMAN-IN-THE-LOOP: Stuck after {stuck_count} cycles with recurring issues")
         context_notes = state.get("context_notes", [])
-        context_notes.append(f"🚨 STUCK ALERT: Same issues recurring for {stuck_count} review cycles. Issues:\n" + "\n".join(f"- {issue}" for issue in current_issues[:3]))
+
+        # Add detailed stuck alert with issue tracker summary
+        stuck_alert = [f"🚨 STUCK ALERT: Same issues recurring for {stuck_count} review cycles."]
+        stuck_alert.append(f"\nRecurring issues:")
+        stuck_alert.extend([f"- {issue}" for issue in current_issues[:3]])
+        if len(current_issues) > 3:
+            stuck_alert.append(f"... and {len(current_issues) - 3} more")
+
+        # Add issue tracker history summary
+        stuck_alert.append(f"\n{issue_tracker.get_history_summary()}")
+
+        context_notes.append("\n".join(stuck_alert))
 
         # Force approval to exit loop, but mark as needs manual review
         next_stage = "done"
@@ -219,6 +305,7 @@ async def run_reviewer(state: SupervisorState, config: dict[str, Any] = None) ->
             "error": f"System stuck after {stuck_count} review cycles. Manual review required.",
             "previous_issues": current_issues,
             "stuck_count": stuck_count,
+            "issue_tracker": issue_tracker,
         }
 
     # Determine next stage (normal flow)
@@ -238,6 +325,7 @@ async def run_reviewer(state: SupervisorState, config: dict[str, Any] = None) ->
         "graph_ticks": graph_ticks,
         "previous_issues": current_issues if current_issues else previous_issues,
         "stuck_count": stuck_count,
+        "issue_tracker": issue_tracker,
     }
 
 

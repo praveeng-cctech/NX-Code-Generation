@@ -21,6 +21,11 @@ PROGRAMMER_SYSTEM_PROMPT = """You are an expert C# and Siemens NX Open API progr
 
 Your task is to generate complete, production-ready C# code that validates CAD models using NX Open API.
 
+CRITICAL PRIORITY ORDER:
+1. **FIRST**: Address ALL reviewer feedback from previous iterations
+2. **SECOND**: Fix specific validation errors or issues mentioned
+3. **THIRD**: Only then consider new features or improvements
+
 IMPORTANT: Your PRIMARY task is to write the C# code. Generate it directly in ```csharp blocks.
 
 You have optional tools available:
@@ -31,10 +36,13 @@ You have optional tools available:
 - request_help: Ask for human help when stuck
 
 WORKFLOW:
-1. Read the validation rules and plan
-2. If you need to know how to access a property or implement a method, use search_nx_docs FIRST
-3. Generate the complete C# code (wrap in ```csharp blocks)
-4. NEVER leave placeholder methods - always implement with real NX Open API calls
+1. **MANDATORY**: Check if there are reviewer issues to fix from previous iterations
+2. If reviewer issues exist, address EACH ONE directly before doing anything else
+3. If you need to know how to access a property or implement a method, use search_nx_docs ONLY when genuinely needed
+4. Generate the complete C# code (wrap in ```csharp blocks)
+5. NEVER leave placeholder methods - always implement with real NX Open API calls
+
+DO NOT search for documentation when reviewer feedback gives you clear implementation requirements!
 
 **CRITICAL: NO PLACEHOLDER IMPLEMENTATIONS**
 - NEVER return hardcoded values like "return 1.0;" or "return true;" with comments like "// Example value"
@@ -85,13 +93,15 @@ async def generate_action(state: ProgrammerGraphState, config: dict[str, Any] = 
     context_notes = state.get("context_notes", [])
     generated_code = state.get("generated_code")
     needs_revision = state.get("needs_revision", False)
+    review_feedback = state.get("review_feedback")
 
     # Entry debug log
     try:
         job = state.get("job_id", "-")
         rules_count = len(rules)
         plan_strategy = getattr(plan, "strategy", None) if plan else None
-        print(f"[PROGRAMMER] generate_action ENTRY: job={job} iter={iteration} rules={rules_count} plan={plan_strategy}")
+        review_issues_count = len(review_feedback.issues) if review_feedback else 0
+        print(f"[PROGRAMMER] generate_action ENTRY: job={job} iter={iteration} rules={rules_count} plan={plan_strategy} review_issues={review_issues_count}")
         
         # Log to file
         from utils.iteration_logger import get_logger
@@ -137,7 +147,7 @@ Validation Approach: {plan.validation_approach}
     context_summary = "\n".join(context_notes[-3:]) if context_notes else "First attempt"
 
     # Bind tools to LLM
-    llm = ChatOpenAI(model="gpt-4o", temperature=0)
+    llm = ChatOpenAI(model="gpt-5")  # GPT-5 only supports default temperature (1)
     tools = [validate_code, search_nx_docs, mark_step_completed, update_plan, request_help]
     llm_with_tools = llm.bind_tools(tools)
 
@@ -191,6 +201,12 @@ Validation Approach: {plan.validation_approach}
     # Check how many tool messages we've had
     recent_tool_calls = sum(1 for msg in messages[-10:] if hasattr(msg, 'tool_calls') and msg.tool_calls)
 
+    # 🚨 CRITICAL CHECKPOINT: If we have reviewer feedback, prioritize fixing those issues
+    # Don't allow more tool searches when reviewer has already given clear direction
+    if review_feedback and review_feedback.issues and recent_tool_calls > 0:
+        print(f"[PROGRAMMER] CHECKPOINT: {len(review_feedback.issues)} reviewer issues found, forcing code generation instead of tool search")
+        recent_tool_calls = 10  # Force the "generate code now" path
+
     # Add current context
     if iteration == 0:
         prompt = f"""Generate complete C# NX Open validation code based on:
@@ -205,7 +221,20 @@ IMPORTANT: Generate the complete C# code now. Wrap it in ```csharp code blocks.
 You can search docs if needed, but your main task is to write the C# code."""
     elif recent_tool_calls > 3:
         # We've used tools enough, time to actually generate code
+        validation_errors = state.get('validation_errors', [])
+        review_feedback = state.get('review_feedback')
+
         prompt = f"""You've used tools {recent_tool_calls} times. Now generate the actual C# code.
+
+{f'''🚨 REVIEWER FEEDBACK TO ADDRESS IMMEDIATELY:
+{chr(10).join("❌ " + str(issue) for issue in review_feedback.issues)}
+
+These are CRITICAL issues that must be fixed before anything else!
+''' if review_feedback and review_feedback.issues else ''}
+
+{f'''🚨 VALIDATION ERRORS TO FIX:
+{chr(10).join("❌ " + str(err) for err in validation_errors)}
+''' if validation_errors else ''}
 
 VALIDATION RULES:
 {rules_text}
@@ -213,23 +242,37 @@ VALIDATION RULES:
 PLAN:
 {plan_text}
 
-{f'''PREVIOUS CODE (improve/fix this):
+{f'''PREVIOUS CODE (fix the specific issues above):
 ```csharp
 {generated_code.code}
 ```
 ''' if generated_code else ''}
 
-IMPORTANT: Write the complete C# NX Open validation code now in ```csharp blocks.
+IMPORTANT: Address the reviewer feedback and validation errors FIRST. Write the complete C# NX Open validation code now in ```csharp blocks.
 Stop using tools and generate the code."""
     else:
-        # Build context from recent tool outputs
+        # Build context from recent tool outputs but PRIORITIZE reviewer feedback
+        validation_errors = state.get('validation_errors', [])
+        review_feedback = state.get('review_feedback')
+
         recent_tool_outputs = []
         for msg in reversed(messages[-10:]):
             if isinstance(msg, ToolMessage):
                 recent_tool_outputs.append(f"- {msg.name}: {msg.content[:200]}...")
         tool_context = "\n".join(recent_tool_outputs[-3:]) if recent_tool_outputs else "No recent tool outputs"
-        
+
         prompt = f"""Continue working on the C# NX Open validation code.
+
+🚨 **CRITICAL: REVIEWER FEEDBACK TO ADDRESS FIRST:**
+{f'''The code reviewer found {len(review_feedback.issues)} issues that MUST be fixed:
+{chr(10).join("❌ " + str(issue) for issue in review_feedback.issues)}
+
+DO NOT search for documentation - fix these specific issues in the existing code!
+''' if review_feedback and review_feedback.issues else 'No reviewer feedback yet.'}
+
+{f'''🚨 **VALIDATION ERRORS TO FIX:**
+{chr(10).join("❌ " + str(err) for err in validation_errors)}
+''' if validation_errors else ''}
 
 Iteration: {iteration}
 Previous context: {context_summary}
@@ -237,20 +280,16 @@ Previous context: {context_summary}
 Current plan status:
 {plan_text}
 
-{f'''CURRENT CODE (needs improvement):
+{f'''CURRENT CODE (needs improvement - address reviewer issues above):
 ```csharp
 {generated_code.code}
 ```
 ''' if generated_code else 'No code generated yet'}
 
-{f'''VALIDATION ERRORS TO FIX:
-{chr(10).join("- " + str(err) for err in state.get('validation_errors', []))}
-''' if state.get('validation_errors') else ''}
-
 RECENT TOOL OUTPUTS:
 {tool_context}
 
-TASK: Fix the issues and generate the improved C# code. Wrap code in ```csharp blocks."""
+TASK: **FIRST** fix the reviewer feedback and validation errors above, **THEN** generate the improved C# code. Wrap code in ```csharp blocks."""
 
     messages.append(HumanMessage(content=prompt))
 

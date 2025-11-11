@@ -128,11 +128,13 @@ class ProgrammerGraphState(GraphState):
 
     plan: CodeGenerationPlan
     generated_code: Optional[GeneratedCode]
+    review_feedback: Optional[ReviewFeedback]  # Feedback from code review
     iteration: int
     max_iterations: int
     needs_help: bool  # Whether agent requested human help
     help_request: Optional[str]  # Details of help request
     validation_errors: list[str]  # Syntax/compilation errors found
+    needs_revision: bool  # Whether code should be revised based on review
 
 
 class ReviewerGraphState(GraphState):

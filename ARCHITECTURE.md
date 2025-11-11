@@ -119,7 +119,7 @@ public class NXValidator
 │                   EXTERNAL SERVICES                             │
 │  ┌──────────────────┐  ┌─────────────────┐  ┌───────────────┐ │
 │  │  OpenAI API      │  │  LangSmith      │  │  NX Docs      │ │
-│  │  - GPT-4o model  │  │  - Tracing      │  │  - API refs   │ │
+│  │  - gpt-5 model  │  │  - Tracing      │  │  - API refs   │ │
 │  │  - Chat/Tools    │  │  - Debugging    │  │  - Examples   │ │
 │  └──────────────────┘  └─────────────────┘  └───────────────┘ │
 └─────────────────────────────────────────────────────────────────┘
@@ -1072,7 +1072,7 @@ def request_help(issue: str) -> str:
 
 ### 6.4 LLM Configuration
 
-**Model:** OpenAI GPT-4o
+**Model:** OpenAI gpt-5
 **Temperature:** 0 (deterministic)
 **Tool Binding:** `llm.bind_tools(tools)` with `tool_choice="auto"`
 
@@ -1080,7 +1080,7 @@ def request_help(issue: str) -> str:
 from langchain_openai import ChatOpenAI
 
 llm = ChatOpenAI(
-    model="gpt-4o",
+    model="gpt-5",
     temperature=0,
     openai_api_key=os.getenv("OPENAI_API_KEY")
 )
@@ -1269,14 +1269,14 @@ async def stream_status(job_id: str):
 ### 8.1 OpenAI API
 
 **Purpose:** LLM for code generation and reasoning
-**Model:** GPT-4o
+**Model:** gpt-5
 **Usage:**
 
 ```python
 from langchain_openai import ChatOpenAI
 
 llm = ChatOpenAI(
-    model="gpt-4o",
+    model="gpt-5",
     temperature=0,
     openai_api_key=os.getenv("OPENAI_API_KEY")
 )
@@ -1290,7 +1290,7 @@ llm = ChatOpenAI(
 
 **Total:** ~6-17 API calls per job
 
-**Cost Estimation (GPT-4o):**
+**Cost Estimation (gpt-5):**
 - Input: $2.50 per 1M tokens
 - Output: $10.00 per 1M tokens
 - Average job: ~10K input + 3K output tokens
@@ -2403,7 +2403,7 @@ logger.info(
 
 | Service | Purpose | Required |
 |---------|---------|----------|
-| **OpenAI API** | GPT-4o LLM | ✅ Yes |
+| **OpenAI API** | gpt-5 LLM | ✅ Yes |
 | **LangSmith** | Tracing/debugging | ❌ Optional |
 | **PostgreSQL** | Database (production) | ⚠️ Recommended |
 | **Redis** | Caching (production) | ❌ Optional |

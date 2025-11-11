@@ -63,12 +63,13 @@ async def main():
     # Minimal test state
     initial_state = {
         "messages": [],
-        "rules_text": """Bends
+        "rules_text": """Holes/Slots
 
-The inner radius of the bend should be equal to material thickness
-The bend/forming it is recommended to use outside dimension
-The minimum recommended height (H) of a bend flange measured from the inside
-The surface length of the bend is equal to 2.5 times the material thickness plus the radius of the bend.""",
+A. Hole should be placed at least 2 times the material thickness plus radius of the bend from the bend edge to the tangent of the hole
+
+B. A Slot should be placed at least 2.5 times the material thickness plus 2 times radius of the bend from the bend edge to the center of the slot
+
+C. Hole to hole distance should be at least 2 times material thickness plus diameter of hole from the center of the holes""",
         "rules": [],
         "error": None,
         "context_notes": [],

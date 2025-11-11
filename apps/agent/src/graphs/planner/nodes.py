@@ -48,7 +48,7 @@ async def analyze_rules(state: PlannerGraphState, config: dict[str, Any] = None)
     rules_text = "\n".join([f"{i+1}. {rule.content}" for i, rule in enumerate(rules)])
 
     # Use LLM to create plan
-    llm = ChatOpenAI(model="gpt-4o", temperature=0)
+    llm = ChatOpenAI(model="gpt-5")  # GPT-5 only supports default temperature (1)
 
     messages = [
         SystemMessage(content=PLANNER_SYSTEM_PROMPT),

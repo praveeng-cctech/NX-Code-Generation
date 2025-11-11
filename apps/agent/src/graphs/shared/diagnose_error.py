@@ -64,7 +64,7 @@ async def diagnose_error(state: dict[str, Any], config: dict[str, Any] = None) -
     error_summary = "\n".join(error_context)
 
     # Use LLM to diagnose
-    llm = ChatOpenAI(model="gpt-4o", temperature=0)
+    llm = ChatOpenAI(model="gpt-5")  # GPT-5 only supports default temperature (1)
 
     messages = [
         SystemMessage(content=DIAGNOSIS_SYSTEM_PROMPT),
