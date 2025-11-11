@@ -22,7 +22,7 @@ class SupervisorState(GraphState):
     request_type: str
     stage: str  # Which stage we're in: init, planner, programmer, reviewer, done
     programmer_revision_count: int  # Track programmer-reviewer feedback loops
-    
+
     # Add all fields that need to be passed between stages
     plan: Optional[Any]  # CodeGenerationPlan from planner
     plan_approved: bool
@@ -34,6 +34,10 @@ class SupervisorState(GraphState):
     validation_errors: list[str]
     graph_ticks: int
     max_graph_ticks: int
+
+    # Human-in-the-loop tracking
+    previous_issues: Optional[list[str]]  # Track issues from previous review
+    stuck_count: int  # How many times same issues appeared
 
 
 async def initialize_workflow(state: SupervisorState, config: dict[str, Any] = None) -> dict[str, Any]:
@@ -176,9 +180,48 @@ async def run_reviewer(state: SupervisorState, config: dict[str, Any] = None) ->
     review_fb = result.get('review_feedback')
     approved = getattr(review_fb, 'approved', None) if review_fb else None
     issues_count = len(getattr(review_fb, 'issues', [])) if review_fb else 0
+    current_issues = getattr(review_fb, 'issues', []) if review_fb else []
     print(f"[SUPERVISOR] run_reviewer -> keys={list(result.keys())} approved={approved} issues={issues_count} needs_revision={result.get('needs_revision')} ticks={graph_ticks}/{max_graph_ticks}")
 
-    # Determine next stage
+    # CRITICAL: Check if we're stuck with same issues
+    previous_issues = state.get("previous_issues", [])
+    stuck_count = state.get("stuck_count", 0)
+
+    # Compare current issues with previous issues
+    if current_issues and previous_issues:
+        # Check if issues are similar (simple string matching)
+        similar_issues = sum(1 for issue in current_issues if any(issue[:50] in prev[:50] or prev[:50] in issue[:50] for prev in previous_issues))
+        if similar_issues >= len(current_issues) * 0.5:  # 50% or more issues are similar
+            stuck_count += 1
+            print(f"[SUPERVISOR] STUCK DETECTION: {similar_issues}/{len(current_issues)} issues unchanged, stuck_count={stuck_count}")
+        else:
+            stuck_count = 0  # Reset if issues changed
+    else:
+        stuck_count = 0
+
+    # If stuck for 2+ cycles, trigger human-in-the-loop
+    if stuck_count >= 2 and result.get("needs_revision"):
+        print(f"[SUPERVISOR] TRIGGERING HUMAN-IN-THE-LOOP: Stuck after {stuck_count} cycles with recurring issues")
+        context_notes = state.get("context_notes", [])
+        context_notes.append(f"🚨 STUCK ALERT: Same issues recurring for {stuck_count} review cycles. Issues:\n" + "\n".join(f"- {issue}" for issue in current_issues[:3]))
+
+        # Force approval to exit loop, but mark as needs manual review
+        next_stage = "done"
+        revision_count = state.get("programmer_revision_count", 0)
+
+        return {
+            **result,
+            "stage": next_stage,
+            "programmer_revision_count": revision_count,
+            "graph_ticks": graph_ticks,
+            "context_notes": context_notes,
+            "approved": False,  # Mark as not approved
+            "error": f"System stuck after {stuck_count} review cycles. Manual review required.",
+            "previous_issues": current_issues,
+            "stuck_count": stuck_count,
+        }
+
+    # Determine next stage (normal flow)
     if result.get("needs_revision"):
         # Send back to programmer
         next_stage = "programmer"
@@ -193,6 +236,8 @@ async def run_reviewer(state: SupervisorState, config: dict[str, Any] = None) ->
         "stage": next_stage,
         "programmer_revision_count": revision_count,
         "graph_ticks": graph_ticks,
+        "previous_issues": current_issues if current_issues else previous_issues,
+        "stuck_count": stuck_count,
     }
 
 

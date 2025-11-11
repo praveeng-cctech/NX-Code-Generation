@@ -78,7 +78,9 @@ The surface length of the bend is equal to 2.5 times the material thickness plus
         "stage": "init",  # Start with init, not manager
         "programmer_revision_count": 0,
         "graph_ticks": 0,
-        "max_graph_ticks": 10
+        "max_graph_ticks": 150,  # Increased to allow more iterations with feedback loops
+        "stuck_count": 0,  # Initialize stuck detection
+        "previous_issues": None
     }
 
     # Add breakpoint here if you want to debug

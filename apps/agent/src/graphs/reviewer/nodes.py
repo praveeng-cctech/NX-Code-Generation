@@ -17,6 +17,15 @@ Your task is to review generated C# validation code for:
 5. **Performance**: Are there any obvious performance issues?
 6. **Security**: Are there any security concerns?
 
+**CRITICAL PLACEHOLDER DETECTION:**
+You MUST automatically REJECT code (approved: false) if it contains:
+- Placeholder implementations (e.g., "return 1.0; // Placeholder", "return true; // Example value")
+- Hardcoded stub values with comments indicating they're not real (e.g., "// TODO", "// Implement this", "// NOT REAL IMPLEMENTATION")
+- Methods that return dummy/example values without actual implementation
+- Comments like "// Example value", "// Stub", "// Placeholder", "// TODO", "// FIXME"
+
+These are CRITICAL issues, not optional suggestions. Code with placeholders is NON-FUNCTIONAL and must be fixed.
+
 Provide your review in JSON format:
 {
     "approved": true/false,
@@ -24,7 +33,10 @@ Provide your review in JSON format:
     "suggestions": ["List of optional improvements"]
 }
 
-Approve the code (approved: true) if there are no critical issues, even if there are suggestions for improvement.
+Approve the code (approved: true) ONLY if:
+- There are no critical issues
+- ALL methods have real implementations (no placeholders)
+- All validation logic is fully functional
 """
 
 
@@ -42,6 +54,22 @@ async def review_code(state: ReviewerGraphState, config: dict[str, Any] = None) 
             "approved": False,
             "needs_revision": False,
             "messages": [AIMessage(content="Error: No generated code available for review")],
+        }
+
+    # CRITICAL: Programmatic placeholder detection
+    placeholder_issues = _detect_placeholders(generated_code.code)
+    if placeholder_issues:
+        print(f"[REVIEWER] Detected {len(placeholder_issues)} placeholder issues - auto-rejecting")
+        return {
+            "review_feedback": ReviewFeedback(
+                approved=False,
+                issues=placeholder_issues,
+                suggestions=[]
+            ),
+            "approved": False,
+            "needs_revision": True,
+            "review_count": review_count + 1,
+            "messages": [AIMessage(content=f"❌ Auto-rejected due to {len(placeholder_issues)} placeholder implementations:\n" + "\n".join(f"- {issue}" for issue in placeholder_issues))],
         }
 
     # Format rules for context
@@ -196,3 +224,63 @@ async def finalize_code(state: ReviewerGraphState, config: dict[str, Any] = None
             )
         ],
     }
+
+
+def _detect_placeholders(code: str) -> list[str]:
+    """
+    Detect placeholder implementations in C# code.
+
+    Returns a list of issues found, or empty list if code is clean.
+    """
+    import re
+
+    issues = []
+    lines = code.split('\n')
+
+    # Placeholder comment patterns
+    placeholder_patterns = [
+        (r'//\s*(TODO|FIXME|HACK|XXX)', 'TODO/FIXME comment found'),
+        (r'//\s*[Pp]laceholder', 'Placeholder comment found'),
+        (r'//\s*[Ss]tub', 'Stub comment found'),
+        (r'//\s*[Ee]xample\s+value', 'Example value comment found'),
+        (r'//\s*NOT\s+REAL\s+IMPLEMENTATION', 'Not real implementation comment found'),
+        (r'//\s*[Ii]mplement\s+this', 'Implement this comment found'),
+    ]
+
+    # Check for placeholder comments
+    for i, line in enumerate(lines, 1):
+        for pattern, issue_desc in placeholder_patterns:
+            if re.search(pattern, line):
+                issues.append(f"Line {i}: {issue_desc} - '{line.strip()}'")
+
+    # Check for methods that return dummy values with suspicious comments
+    # Pattern: return <value>; // <comment indicating it's not real>
+    dummy_return_pattern = r'return\s+([^;]+);\s*//.*([Ee]xample|[Pp]laceholder|[Ss]tub|NOT\s+REAL|TODO)'
+    for i, line in enumerate(lines, 1):
+        match = re.search(dummy_return_pattern, line)
+        if match:
+            return_value = match.group(1).strip()
+            issues.append(f"Line {i}: Method returns placeholder value '{return_value}' - '{line.strip()}'")
+
+    # Check for methods with only a return statement and no real logic
+    # This catches: private static double GetX() { return 1.0; }
+    method_block_pattern = r'(private|public|protected)\s+static\s+\w+\s+(\w+)\s*\([^)]*\)\s*\{\s*return\s+[^;]+;\s*\}'
+    for i, line in enumerate(lines, 1):
+        if re.search(method_block_pattern, line):
+            # Check if there's a comment nearby indicating it's a placeholder
+            context_start = max(0, i-2)
+            context_end = min(len(lines), i+2)
+            context = '\n'.join(lines[context_start:context_end])
+            if any(re.search(p[0], context) for p in placeholder_patterns):
+                method_name = re.search(r'(private|public|protected)\s+static\s+\w+\s+(\w+)', line)
+                if method_name:
+                    issues.append(f"Line {i}: Method '{method_name.group(2)}' appears to be a stub (single return statement with placeholder comment)")
+
+    # Check for empty try-catch blocks or minimal implementations
+    if 'catch' in code:
+        # Look for catch blocks that just return a default value
+        catch_pattern = r'catch\s*\([^)]+\)\s*\{\s*return\s+[^;]+;\s*\}'
+        if re.search(catch_pattern, code):
+            issues.append("Empty catch block found that only returns a default value (potential placeholder)")
+
+    return issues

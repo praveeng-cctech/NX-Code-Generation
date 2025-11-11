@@ -259,11 +259,20 @@ async def run_code_generation(job_id: str, rules_text: str):
             "iteration_history": [],
             "job_id": job_id,
             "request_type": "generate_code",
-            "stage": "manager",  # Start with manager
+            "stage": "init",  # Start with init (not manager)
             "programmer_revision_count": 0,
+            "graph_ticks": 0,
+            "max_graph_ticks": 30,  # Increased to allow more iterations with feedback loops
+            "stuck_count": 0,  # Initialize stuck detection
+            "previous_issues": None,
         }
 
-        result = await supervisor_graph.ainvoke(supervisor_state)
+        # Configure with higher recursion limit for complex agentic workflows
+        config = {
+            "recursion_limit": 50,  # Higher limit needed for nested graphs
+        }
+
+        result = await supervisor_graph.ainvoke(supervisor_state, config)
 
         if result.get("error"):
             raise Exception(result["error"])

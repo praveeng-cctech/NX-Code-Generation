@@ -32,17 +32,37 @@ You have optional tools available:
 
 WORKFLOW:
 1. Read the validation rules and plan
-2. Generate the complete C# code immediately (wrap in ```csharp blocks)
-3. Only use tools if you need additional information
+2. If you need to know how to access a property or implement a method, use search_nx_docs FIRST
+3. Generate the complete C# code (wrap in ```csharp blocks)
+4. NEVER leave placeholder methods - always implement with real NX Open API calls
+
+**CRITICAL: NO PLACEHOLDER IMPLEMENTATIONS**
+- NEVER return hardcoded values like "return 1.0;" or "return true;" with comments like "// Example value"
+- NEVER add TODO, FIXME, or Placeholder comments
+- If you don't know how to implement a method, use search_nx_docs to find the correct API
+- If the NX Open API doesn't support a specific validation, either:
+  a) Search for alternative approaches (e.g., use UF API instead of managed API)
+  b) Use geometry analysis as a workaround (e.g., measure face dimensions)
+  c) Implement domain knowledge calculations (e.g., min height = 2 * (radius + thickness))
+  d) Only if no workaround exists, document clearly in comments that validation requires manual review
+
+**Known NX Open API Limitations (with workarounds):**
+- Material thickness: NOT in SheetmetalBendParameters → Access via Part.Bodies cast to SheetMetalBody
+- Bend height: NOT a property → Measure face geometry or edge lengths
+- Outside dimensions flag: NOT directly available → Check NeutralFactor or use UF_SMD APIs
+- Surface length: NOT a property → Measure edge lengths of bend face
+
+Use these workarounds instead of placeholders!
 
 Generate complete C# code with:
 - Proper namespace and using statements
 - NX Open session management
-- Validation logic for each rule
+- Validation logic for each rule (NO PLACEHOLDERS!)
 - Comprehensive error handling
 - Clear validation reports
+- ONLY real implementations using actual NX Open API calls
 
-Focus on writing code, not using tools."""
+If you're stuck, use search_nx_docs to find how to implement missing functionality. Be persistent!"""
 
 
 async def generate_action(state: ProgrammerGraphState, config: dict[str, Any] = None) -> dict[str, Any]:
@@ -349,13 +369,27 @@ async def extract_code(state: ProgrammerGraphState, config: dict[str, Any] = Non
         job_id = state.get("job_id", "unknown")
         output_dir = os.path.join("output", "code_versions", job_id)
         os.makedirs(output_dir, exist_ok=True)
-        
+
         version_file = os.path.join(output_dir, f"iteration_{iteration:02d}_{class_name}.cs")
         with open(version_file, "w", encoding="utf-8") as f:
             f.write(code)
         print(f"[PROGRAMMER] Saved code version to {version_file}")
     except Exception as e:
         print(f"[PROGRAMMER] Failed to save code version: {e}")
+
+    # CRITICAL: Detect placeholders in extracted code and add to context
+    placeholder_methods = _detect_placeholder_methods(code)
+    context_notes = state.get("context_notes", [])
+
+    if placeholder_methods:
+        print(f"[PROGRAMMER] Detected {len(placeholder_methods)} placeholder methods: {placeholder_methods}")
+        placeholder_note = f"⚠️ Code contains placeholder methods: {', '.join(placeholder_methods)}. These MUST be implemented with real NX Open API calls."
+        context_notes.append(placeholder_note)
+
+        # Add validation errors for each placeholder
+        validation_errors = state.get("validation_errors", [])
+        for method_name in placeholder_methods:
+            validation_errors.append(f"Method '{method_name}' is a placeholder and must be implemented")
 
     # Record in iteration history
     from packages.shared.src.types import IterationRecord
@@ -364,7 +398,7 @@ async def extract_code(state: ProgrammerGraphState, config: dict[str, Any] = Non
         IterationRecord(
             iteration_number=state.get("iteration", 0),
             action="extract_code",
-            result=f"Extracted {class_name} with {len(methods)} methods",
+            result=f"Extracted {class_name} with {len(methods)} methods" + (f" (⚠️ {len(placeholder_methods)} placeholders)" if placeholder_methods else ""),
             timestamp=datetime.now().isoformat(),
         )
     )
@@ -372,9 +406,12 @@ async def extract_code(state: ProgrammerGraphState, config: dict[str, Any] = Non
     return {
         "generated_code": generated_code,
         "iteration_history": iteration_history,
+        "context_notes": context_notes,
+        "validation_errors": validation_errors if placeholder_methods else state.get("validation_errors", []),
         "messages": [
             AIMessage(
-                content=f"Extracted C# code: {class_name} with {len(methods)} methods, {len(code.split(chr(10)))} lines"
+                content=f"Extracted C# code: {class_name} with {len(methods)} methods, {len(code.split(chr(10)))} lines" +
+                (f"\n⚠️ WARNING: {len(placeholder_methods)} placeholder methods detected and must be implemented!" if placeholder_methods else "")
             )
         ],
     }
@@ -497,12 +534,61 @@ async def handle_tool_response(
     return updates
 
 
-async def request_help_interrupt(state: ProgrammerGraphState, config: Any = None) -> dict[str, Any]:
+async def request_help_interrupt(state: ProgrammerGraphState, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Interrupt workflow and request human help."""
+    if config is None:
+        config = {}
     iteration = state.get("iteration", 0)
+    help_request = state.get("help_request", "No specific help request provided")
+
     return {
-        "error": "Agent requested human help.",
+        "error": f"Agent requested human help: {help_request}",
+        "needs_help": True,
         "messages": [
-            AIMessage(content=f"🛑 Agent interrupted at iteration {iteration}. Human help requested.")
+            AIMessage(content=f"🛑 Agent interrupted at iteration {iteration}. Human help requested:\n{help_request}")
         ],
     }
+
+
+def _detect_placeholder_methods(code: str) -> list[str]:
+    """
+    Detect method names that appear to be placeholders.
+
+    Returns list of method names that are likely stubs.
+    """
+    import re
+
+    placeholder_methods = []
+    lines = code.split('\n')
+
+    # Look for methods with placeholder comments
+    placeholder_comment_indicators = [
+        'TODO', 'FIXME', 'Placeholder', 'Stub', 'Example value',
+        'NOT REAL IMPLEMENTATION', 'Implement this', 'HACK', 'XXX'
+    ]
+
+    # Find all method definitions
+    method_pattern = r'(private|public|protected)\s+static\s+\w+\s+(\w+)\s*\([^)]*\)'
+
+    for i, line in enumerate(lines):
+        method_match = re.search(method_pattern, line)
+        if method_match:
+            method_name = method_match.group(2)
+
+            # Check if this method has placeholder indicators nearby (within next 10 lines)
+            context_end = min(len(lines), i + 10)
+            method_body = '\n'.join(lines[i:context_end])
+
+            # Check for placeholder indicators in method body
+            has_placeholder = any(indicator in method_body for indicator in placeholder_comment_indicators)
+
+            # Check for simple return statement with hardcoded value
+            # Pattern: { return <constant>; } with few or no other statements
+            simple_return_pattern = r'\{\s*return\s+([^;]+);\s*\}'
+            if re.search(simple_return_pattern, method_body) and has_placeholder:
+                placeholder_methods.append(method_name)
+            # Also catch methods that return constants in try-catch
+            elif 'return ' in method_body and has_placeholder:
+                placeholder_methods.append(method_name)
+
+    return placeholder_methods
